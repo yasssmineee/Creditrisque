@@ -1,0 +1,24 @@
+# Secrets
+.env
+.env.*
+.venv/
+venv/
+env/
+# Données
+data/
+docs/
+# ML / artefacts
+mlruns/
+artifacts/
+*.joblib
+
+# Logs volumineux
+logs/
+
+# Python
+__pycache__/
+*.pyc
+
+# IDE
+.vscode/
+.idea/

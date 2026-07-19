@@ -1,0 +1,66 @@
+[
+  {
+    "category": "REGULATORY",
+    "question": "Quelle est la définition du Stage 2 selon IFRS 9 ?",
+    "expected_keywords": ["SICR", "augmentation significative", "risque de crédit", "Stage 2"],
+    "expected_source": "ifrs9_synthese.md",
+    "context": "",
+    "expected_answer": "Le Stage 2 s'applique lorsqu'il y a une augmentation significative du risque de crédit (SICR) depuis la comptabilisation initiale, sans que le défaut ne soit avéré. L'ECL est alors calculé sur la durée de vie de l'instrument."
+  },
+  {
+    "category": "REGULATORY",
+    "question": "Qu'est-ce que le SICR en IFRS 9 ?",
+    "expected_keywords": ["augmentation significative", "risque de crédit", "DPD", "30 jours"],
+    "expected_source": "ifrs9_synthese.md §5.5.3",
+    "context": "",
+    "expected_answer": "Le SICR (Significant Increase in Credit Risk) est défini au paragraphe 5.5.3 d'IFRS 9 comme une augmentation significative du risque de défaut depuis l'octroi. Indicateurs : DPD > 30 jours, dégradation du rating, conditions économiques défavorables."
+  },
+  {
+    "category": "REGULATORY",
+    "question": "Comment calcule-t-on l'ECL selon IFRS 9 ?",
+    "expected_keywords": ["PD", "LGD", "EAD", "ECL", "formule"],
+    "expected_source": "ifrs9_synthese.md",
+    "context": "",
+    "expected_answer": "ECL = PD × LGD × EAD. PD est la probabilité de défaut, LGD est la perte en cas de défaut (après recouvrement des garanties), EAD est l'exposition au moment du défaut."
+  },
+  {
+    "category": "PORTFOLIO",
+    "question": "Quel est l'ECL total du portefeuille ?",
+    "expected_keywords": ["ECL", "XOF", "milliards", "coverage"],
+    "expected_source": "ifrs9_ecl_results.parquet",
+    "context": "ECL total : 2332 millions XOF. Coverage ratio : 2.62%.",
+    "expected_answer": "L'ECL total du portefeuille est de 2.332 milliards XOF avec un coverage ratio de 2.62%."
+  },
+  {
+    "category": "PORTFOLIO",
+    "question": "Quelle est la distribution des stages IFRS 9 ?",
+    "expected_keywords": ["Stage 1", "Stage 2", "Stage 3", "pourcentage"],
+    "expected_source": "ifrs9_ecl_results.parquet",
+    "context": "Stage 1 : 17.1%. Stage 2 : 82.9%. Stage 3 : 0%.",
+    "expected_answer": "Stage 1 : 17.1% des comptes. Stage 2 : 82.9% des comptes. Stage 3 : 0%."
+  },
+  {
+    "category": "EXPLAIN",
+    "question": "Quels facteurs augmentent le plus la probabilité de défaut ?",
+    "expected_keywords": ["SHAP", "dpd", "dti", "retard"],
+    "expected_source": "shap_global_retail.parquet",
+    "context": "",
+    "expected_answer": "Les principaux facteurs sont l'historique de retard (DPD), la proportion de mois en retard (pct_months_late) et le ratio d'endettement (DTI)."
+  },
+  {
+    "category": "EXPLAIN",
+    "question": "Comment interpréter un Z-Score Altman faible pour une entreprise Corporate ?",
+    "expected_keywords": ["Altman", "Z-Score", "détresse", "financière"],
+    "expected_source": "glossaire_risque.md",
+    "context": "",
+    "expected_answer": "Un Z-Score inférieur à 1.81 signifie que l'entreprise est en détresse financière selon le modèle Altman. Cela augmente significativement la PD et peut déclencher un Stage 2 ou 3."
+  },
+  {
+    "category": "HYBRID",
+    "question": "Nos provisions IFRS 9 respectent-elles les exigences BCEAO ?",
+    "expected_keywords": ["provision", "BCEAO", "ECL", "conformité"],
+    "expected_source": "ifrs9_synthese.md + bceao_reglementation.md + ifrs9_ecl_results.parquet",
+    "context": "",
+    "expected_answer": "La comparaison entre les ECL calculés selon IFRS 9 et les minima de provisionnement BCEAO doit être effectuée. Les provisions BCEAO exigent 20% minimum pour les créances en surveillance et 50% pour les créances douteuses."
+  }
+]
