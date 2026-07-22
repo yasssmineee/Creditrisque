@@ -27,6 +27,7 @@ from data_engineering import (
     read_feature_retail_snapshots, read_feature_corporate_snapshots,
     read_fact_ifrs9_ecl, load_fact_decisions, refresh_views,
 )
+from data_layer.hitl_queue import TICKET_SOURCE_DECISION
 
 ROOT   = Path(__file__).resolve().parent
 PROC   = ROOT / "data" / "processed"
@@ -179,6 +180,72 @@ def _run(run_id: int) -> int:
                          required_cols=["account_id", "segment", "decision"])
         n_loaded = load_fact_decisions(conn, run_id, batch)
     print(f"  risk.fact_decisions : {n_loaded:,} lignes")
+
+    # ── Création tickets HITL pour les MANUAL_REVIEW ──────────
+    print("\n  Création tickets HITL (MANUAL_REVIEW) ...")
+    try:
+        import uuid, json
+        from data_engineering import upsert_hitl_ticket
+        manual_review = batch[batch["decision"] == "MANUAL_REVIEW"].copy()
+        n_hitl = 0
+        REASON_MAP = {
+            "pd_zone_grise":             "PD en zone grise — décision automatique impossible",
+            "raroc_insuffisant":         "RAROC insuffisant — révision tarifaire requise",
+            "concentration_sectorielle": "Concentration sectorielle élevée — validation comité requise",
+        }
+        with managed_connection() as conn_h:
+            for _, row in manual_review.iterrows():
+                pd_val     = float(row.get("pd_used", 0) or 0)
+                confidence = round(max(0.30, min(0.75, 1.0 - pd_val * 2.5)), 2)
+                priority   = "HIGH" if pd_val > 0.15 else "MEDIUM"
+                reason     = REASON_MAP.get(
+                    row.get("rule_triggered", ""), "Cas limite — validation analyste requise"
+                )
+                from datetime import datetime
+
+                class _T:
+                    ticket_id         = str(uuid.uuid4())
+                    client_id         = str(row.get("account_id", ""))
+                    reason            = reason
+                    confidence_before = confidence
+                    features_pending  = {
+                        "segment": str(row.get("segment", "")),
+                        "pd_used": pd_val,
+                        "raroc":   float(row.get("raroc", 0) or 0),
+                        "ecl_xof": float(row.get("ecl_xof", 0) or 0),
+                        "source":  "phase8_manual_review",
+                    }
+                    status            = type("S", (), {"value": "PENDING"})()
+                    created_at        = datetime.now().isoformat()
+                    resolved_at       = None
+                    reviewer          = None
+                    corrections       = None
+                    rejection_reason  = None
+
+                ticket = _T()
+                rule_triggered = row.get("rule_triggered", "")
+                # Ajouter priority dans l'INSERT via SQL direct
+                with conn_h.cursor() as cur:
+                    cur.execute("""
+                        INSERT INTO governance.hitl_tickets
+                        (ticket_id, run_id, client_id, reason, confidence_before,
+                         features_pending, status, priority, created_at,
+                         source, signal_types)
+                        VALUES (%s,%s,%s,%s,%s,%s,'PENDING',%s,%s,%s,%s)
+                        ON CONFLICT (ticket_id) DO NOTHING
+                    """, (
+                        ticket.ticket_id, run_id, ticket.client_id,
+                        ticket.reason, ticket.confidence_before,
+                        json.dumps(ticket.features_pending),
+                        priority, ticket.created_at,
+                        TICKET_SOURCE_DECISION,
+                        json.dumps([rule_triggered] if rule_triggered else ["MANUAL_REVIEW_RULE"]),
+                    ))
+                n_hitl += 1
+            conn_h.commit()
+        print(f"  governance.hitl_tickets : {n_hitl:,} tickets PENDING créés")
+    except Exception as e:
+        print(f"  ⚠️  HITL tickets non créés : {e}")
 
     summary = {
         "thresholds":             thresholds,

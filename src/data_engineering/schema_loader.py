@@ -668,11 +668,18 @@ DDL_STATEMENTS = [
         resolved_at                              TIMESTAMPTZ,
         reviewer                                   VARCHAR(60),
         corrections                                  JSONB,
-        rejection_reason                               TEXT
+        rejection_reason                               TEXT,
+        source                                         VARCHAR(30) NOT NULL DEFAULT 'VERIFICATION_AGENT',
+        signal_types                                   JSONB
     )""",
+    # Migration additive pour les bases créées avant l'ajout de source/signal_types
+    # (src/data_layer/hitl_queue.py) — sans effet si les colonnes existent déjà.
+    "ALTER TABLE governance.hitl_tickets ADD COLUMN IF NOT EXISTS source VARCHAR(30) NOT NULL DEFAULT 'VERIFICATION_AGENT'",
+    "ALTER TABLE governance.hitl_tickets ADD COLUMN IF NOT EXISTS signal_types JSONB",
     "CREATE INDEX IF NOT EXISTS idx_hitl_tickets_run    ON governance.hitl_tickets (run_id)",
     "CREATE INDEX IF NOT EXISTS idx_hitl_tickets_status ON governance.hitl_tickets (status)",
     "CREATE INDEX IF NOT EXISTS idx_hitl_tickets_client ON governance.hitl_tickets (client_id)",
+    "CREATE INDEX IF NOT EXISTS idx_hitl_tickets_source  ON governance.hitl_tickets (source)",
 ]
 
 # ── Vues matérialisées (Étape 9 — reporting) ──────────────────────────────
@@ -715,7 +722,7 @@ VIEW_STATEMENTS = [
     f"""CREATE MATERIALIZED VIEW IF NOT EXISTS reporting.mv_profitability AS
         SELECT segment,
                COUNT(*)                                                    AS n_comptes,
-               AVG(raroc)                                                  AS raroc_moyen,
+               SUM(raroc * capital_eco_xof) / NULLIF(SUM(capital_eco_xof), 0) AS raroc_moyen,
                SUM(eva_xof)                                                AS eva_total_xof,
                AVG(CASE WHEN above_hurdle THEN 1.0 ELSE 0.0 END)           AS pct_above_hurdle,
                AVG(marge_nette_pct)                                       AS marge_nette_moyenne_pct
@@ -745,7 +752,8 @@ VIEW_STATEMENTS = [
                 WHERE scenario = 'Baseline' AND run_id = {LATEST_RUN('phase6')}) AS var_95_baseline_mxof,
             (SELECT cvar_95_mxof FROM risk.fact_stress_scenarios
                 WHERE scenario = 'Baseline' AND run_id = {LATEST_RUN('phase6')}) AS cvar_95_baseline_mxof,
-            (SELECT AVG(raroc) FROM risk.fact_profitability WHERE run_id = {LATEST_RUN('phase7')}) AS raroc_moyen,
+            (SELECT SUM(raroc * capital_eco_xof) / NULLIF(SUM(capital_eco_xof), 0)
+                FROM risk.fact_profitability WHERE run_id = {LATEST_RUN('phase7')}) AS raroc_moyen,
             (SELECT AVG(CASE WHEN decision = 'APPROVE' THEN 1.0 ELSE 0.0 END)
                 FROM risk.fact_decisions WHERE run_id = {LATEST_RUN('phase8')}) AS pct_approve
         WITH NO DATA""",

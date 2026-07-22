@@ -47,6 +47,12 @@ class HITLStatus(str, Enum):
     CORRECTED = "CORRECTED"  # approuvé avec corrections
 
 
+# ── Origine d'un ticket — permet de filtrer la queue par type de problème ───
+TICKET_SOURCE_VERIFICATION = "VERIFICATION_AGENT"   # complétude/identité/OCR/cohérence doc
+TICKET_SOURCE_ANOMALY      = "ANOMALY_DETECTION"     # règles métier + Isolation Forest/LOF
+TICKET_SOURCE_DECISION     = "DECISION_ENGINE"       # MANUAL_REVIEW Phase 8 (create_hitl_from_manual_review.py)
+
+
 class PipelineStatus(str, Enum):
     RUNNING   = "RUNNING"    # pipeline en cours
     APPROVED  = "APPROVED"   # données validées → FeatureBuilder autorisé
@@ -68,6 +74,8 @@ class HITLTicket:
     reviewer:           str | None = None
     corrections:        dict = field(default_factory=dict)
     rejection_reason:   str | None = None
+    source:             str = TICKET_SOURCE_VERIFICATION  # qui a soumis le ticket
+    signal_types:       list[str] = field(default_factory=list)  # ex: ["OCR_LOW_CONFIDENCE", "ML_ANOMALY_IF"]
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -144,11 +152,19 @@ class HITLQueue:
         reason:            str,
         confidence_before: float,
         features_pending:  dict,
+        source:            str = TICKET_SOURCE_VERIFICATION,
+        signal_types:      list[str] | None = None,
     ) -> HITLTicket:
         """Soumet un dossier en attente de validation humaine.
 
         Les features_pending sont stockées mais BLOQUÉES.
         Elles ne peuvent pas être utilisées jusqu'à résolution.
+
+        `source` identifie qui a déclenché le ticket (VerificationAgent ou
+        AnomalyDetectionEngine — cf. TICKET_SOURCE_*) et `signal_types` liste
+        les types de problèmes précis détectés (ex: "OCR_LOW_CONFIDENCE",
+        "IDENTITY_MISMATCH", "ML_ANOMALY_IF") — utile pour filtrer la queue
+        par catégorie de problème plutôt que de parser le texte de `reason`.
         """
         ticket = HITLTicket(
             ticket_id         = str(uuid.uuid4()),
@@ -157,6 +173,8 @@ class HITLQueue:
             confidence_before = confidence_before,
             features_pending  = features_pending,
             created_at        = datetime.now().isoformat(),
+            source            = source,
+            signal_types      = signal_types or [],
         )
         self._tickets[ticket.ticket_id] = ticket
         self._log(ticket.to_dict(), "HITL_SUBMITTED")
@@ -246,9 +264,25 @@ class HITLQueue:
             reason           = f"Approuvé par {ticket.reviewer}",
         )
 
-    def list_pending(self) -> list[HITLTicket]:
-        """Liste tous les tickets en attente."""
-        return [t for t in self._tickets.values() if t.status == HITLStatus.PENDING]
+    def list_pending(
+        self,
+        source:       str | None = None,
+        signal_type:  str | None = None,
+    ) -> list[HITLTicket]:
+        """Liste les tickets en attente, filtrables par origine et par type de signal.
+
+        Exemples :
+            queue.list_pending()                                    # tout
+            queue.list_pending(source=TICKET_SOURCE_ANOMALY)         # seulement les anomalies ML/règles
+            queue.list_pending(source=TICKET_SOURCE_VERIFICATION)    # seulement VerificationAgent
+            queue.list_pending(signal_type="OCR_LOW_CONFIDENCE")     # tout ticket touché par l'OCR
+        """
+        tickets = [t for t in self._tickets.values() if t.status == HITLStatus.PENDING]
+        if source is not None:
+            tickets = [t for t in tickets if t.source == source]
+        if signal_type is not None:
+            tickets = [t for t in tickets if signal_type in t.signal_types]
+        return tickets
 
     def _log(self, data: dict, event_type: str) -> None:
         record = {"event_type": event_type, **data}
@@ -346,9 +380,67 @@ class PipelineGateway:
             ) or "Revue manuelle requise",
             confidence_before = verif_report.overall_confidence,
             features_pending  = verif_report.verified_features,
+            source            = TICKET_SOURCE_VERIFICATION,
+            signal_types      = self._verification_signal_types(verif_report),
         )
 
         # Résolution automatique (callback de démonstration/test)
+        if auto_resolve_callback:
+            auto_resolve_callback(self.hitl_queue, ticket)
+
+        return self.hitl_queue.get_decision(ticket.ticket_id)
+
+    @staticmethod
+    def _verification_signal_types(verif_report) -> list[str]:
+        """Traduit les catégories de problème du VerificationAgent en tags filtrables."""
+        r = verif_report.reasoning
+        tags = []
+        if not r.completeness_ok: tags.append("COMPLETENESS_ISSUE")
+        if not r.identity_ok:     tags.append("IDENTITY_MISMATCH")
+        if not r.cross_doc_ok:    tags.append("CROSS_DOC_INCONSISTENCY")
+        if not r.history_ok:      tags.append("HISTORY_INCONSISTENCY")
+        if not r.ocr_ok:          tags.append("OCR_LOW_CONFIDENCE")
+        if not tags:
+            # Routé en MANUAL_REVIEW uniquement à cause d'une confiance globale
+            # trop basse (aucun problème catégorisé individuellement)
+            tags.append("LOW_GLOBAL_CONFIDENCE")
+        return tags
+
+    def process_anomaly(
+        self,
+        anomaly_report,        # AnomalyReport (data_layer.anomaly_detection)
+        client_id:  str,
+        features:   dict,
+        auto_resolve_callback: Callable | None = None,
+    ) -> PipelineDecision:
+        """Traite un rapport d'anomalie (règles + Isolation Forest/LOF) et
+        retourne une décision pipeline — pendant de `process()` pour les
+        dossiers bloqués par l'AnomalyDetectionEngine plutôt que par le
+        VerificationAgent.
+
+        À appeler après `process()` a déjà approuvé les features (l'Anomaly
+        Detection est une seconde barrière, sur les features fusionnées).
+        Si `anomaly_report.routing == "MANUAL_REVIEW"`, un ticket HITL formel
+        est créé (tracé, `resolve()`-able) au lieu de simplement stopper le
+        script appelant.
+        """
+        if anomaly_report.routing != "MANUAL_REVIEW":
+            return PipelineDecision(
+                client_id        = client_id,
+                status           = PipelineStatus.APPROVED,
+                approved_features= features,
+                reason           = f"Anomaly Detection : aucun signal bloquant (risk={anomaly_report.risk_level})",
+            )
+
+        ticket = self.hitl_queue.submit(
+            client_id         = client_id,
+            reason            = "; ".join(s.description for s in anomaly_report.signals) or "Anomalie détectée",
+            confidence_before = round(max(0.0, 1.0 - anomaly_report.combined_score), 4),
+            features_pending  = features,
+            source            = TICKET_SOURCE_ANOMALY,
+            signal_types      = sorted({s.signal_type for s in anomaly_report.signals}),
+        )
+
         if auto_resolve_callback:
             auto_resolve_callback(self.hitl_queue, ticket)
 

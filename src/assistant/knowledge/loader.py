@@ -41,6 +41,7 @@ def _load_hashes() -> dict:
 
 
 def _save_hashes(hashes: dict) -> None:
+    HASH_PATH.parent.mkdir(parents=True, exist_ok=True)
     HASH_PATH.write_text(json.dumps(hashes, indent=2))
 
 
@@ -100,6 +101,9 @@ def load_pdf(path: Path) -> List[Dict]:
 
 def load_all_documents(knowledge_dir: Path = KNOW_DIR) -> List[Dict]:
     """Charge tous les documents de la Knowledge Base."""
+    knowledge_dir = Path(knowledge_dir)
+    knowledge_dir.mkdir(parents=True, exist_ok=True)
+
     docs       = []
     hashes     = _load_hashes()
     new_hashes = dict(hashes)

@@ -57,16 +57,42 @@ class RAGEngine:
             template=ROOT_PROMPT,
         )
 
+    # Termes de traduction FR→EN pour améliorer le retrieval sur PDFs anglais
+    _FR_EN_TERMS = {
+        "stage 2":          "stage 2 significant increase credit risk",
+        "stage 1":          "stage 1 12-month expected credit loss",
+        "stage 3":          "stage 3 credit-impaired",
+        "sicr":             "significant increase in credit risk SICR",
+        "perte attendue":   "expected credit loss ECL",
+        "provisionnement":  "impairment loss allowance provision",
+        "défaut":           "default credit-impaired",
+        "durée de vie":     "lifetime expected credit loss",
+        "dépréciation":     "impairment ECL allowance",
+        "ifrs 9":           "IFRS 9 financial instruments impairment",
+    }
+
+    def _enrich_query(self, question: str) -> str:
+        """Enrichit la requête avec termes anglais pour le retrieval multilingue."""
+        q_lower = question.lower()
+        extras  = []
+        for fr_term, en_term in self._FR_EN_TERMS.items():
+            if fr_term in q_lower:
+                extras.append(en_term)
+        if extras:
+            return f"{question} {' '.join(extras)}"
+        return question
+
     def run(self, question: str, conversation_history: str = "") -> Dict:
         """Lance la boucle RAG itérative avec auto-évaluation."""
-        top_k      = self.TOP_K_INIT
-        context    = ""
-        answer     = ""
-        iterations = []
+        top_k         = self.TOP_K_INIT
+        context       = ""
+        answer        = ""
+        iterations    = []
+        retrieval_query = self._enrich_query(question)
 
         for it in range(1, self.MAX_ITERATIONS + 1):
-            # 1. Retrieve
-            contexts = self.vs.retrieve(question, top_k=top_k)
+            # 1. Retrieve — utilise la requête enrichie pour le retrieval
+            contexts = self.vs.retrieve(retrieval_query, top_k=top_k)
             context  = "\n\n".join(contexts)
 
             # Enrichir avec l'historique de conversation si présent

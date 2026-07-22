@@ -163,8 +163,17 @@ class AIRiskAssistant:
         # Enrichir la question avec le contexte de la conversation
         enriched_q = self._enrich_question(question)
 
-        # Router
+        # Router — si question courte et ambigue, heriter de la categorie precedente
         route = self.router.route(enriched_q)
+        if len(question.split()) <= 6 and route.confidence < 0.70:
+            last_cat = self.memory.get_last_category()
+            if last_cat and last_cat in ("PORTFOLIO", "CASE", "EXPLAIN"):
+                from assistant.router import QueryRoute
+                route = QueryRoute(
+                    category   = last_cat,
+                    confidence = 0.75,
+                    reasoning  = f"Question courte — heritage categorie {last_cat}",
+                )
         history_text = self.memory.get_history_text()
 
         # Dispatcher vers le bon engine

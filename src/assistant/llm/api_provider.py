@@ -8,15 +8,25 @@ MockProvider  : pour les tests sans API key
 """
 from __future__ import annotations
 import os
+from pathlib import Path
 from .base import LLMProvider, LLMResponse
+
+# Charger le .env du projet (racine credit_risk_v2/)
+try:
+    from dotenv import load_dotenv
+    _env_path = Path(__file__).resolve().parent.parent.parent.parent / ".env"
+    load_dotenv(_env_path)
+except ImportError:
+    pass  # python-dotenv non installé — variables déjà dans l'environnement
 
 
 class GroqProvider(LLMProvider):
     """Provider Groq/LLaMA — adapté depuis le projet RAG existant."""
 
-    def __init__(self, model: str = "llama-3.3-70b-versatile", temperature: float = 0.2):
-        self.model       = model
-        self.temperature = temperature
+    def __init__(self, model: str = None, temperature: float = None):
+        # Lire depuis .env si non fourni explicitement
+        self.model       = model       or os.getenv("GROQ_MODEL_NAME", "llama-3.3-70b-versatile")
+        self.temperature = temperature or float(os.getenv("LLM_TEMPERATURE", "0.2"))
         self._client     = None
         self._init()
 

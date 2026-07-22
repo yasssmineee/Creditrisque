@@ -160,8 +160,9 @@ def upsert_hitl_ticket(conn, run_id: int, ticket) -> int:
         cur.execute(
             """INSERT INTO governance.hitl_tickets
                (ticket_id, run_id, client_id, reason, confidence_before, features_pending,
-                status, created_at, resolved_at, reviewer, corrections, rejection_reason)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                status, created_at, resolved_at, reviewer, corrections, rejection_reason,
+                source, signal_types)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (ticket_id) DO UPDATE SET
                    status = EXCLUDED.status,
                    resolved_at = EXCLUDED.resolved_at,
@@ -173,6 +174,7 @@ def upsert_hitl_ticket(conn, run_id: int, ticket) -> int:
                 ticket.confidence_before, _j(ticket.features_pending),
                 ticket.status.value, ticket.created_at, ticket.resolved_at,
                 ticket.reviewer, _j(ticket.corrections), ticket.rejection_reason,
+                ticket.source, _j(ticket.signal_types),
             ),
         )
     return 1

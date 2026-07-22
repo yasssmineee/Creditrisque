@@ -139,11 +139,38 @@ class DataEngine:
             prof = self._load("profitability")
             if prof is not None:
                 if "raroc" in prof.columns:
-                    result["raroc_moyen"]   = round(float(prof["raroc"].mean()), 4)
-                    result["raroc_median"]  = round(float(prof["raroc"].median()), 4)
-                    result["pct_raroc_pos"] = round(float((prof["raroc"] > 0).mean()), 4)
+                    # RAROC global = pondéré par le capital économique (ou EAD si dispo)
+                    # Pas la moyenne arithmétique simple qui peut être biaisée
+                    if "capital_eco_xof" in prof.columns and prof["capital_eco_xof"].sum() > 0:
+                        weights = prof["capital_eco_xof"]
+                        raroc_global = float((prof["raroc"] * weights).sum() / weights.sum())
+                    elif "ead_xof" in prof.columns and prof["ead_xof"].sum() > 0:
+                        weights = prof["ead_xof"]
+                        raroc_global = float((prof["raroc"] * weights).sum() / weights.sum())
+                    else:
+                        raroc_global = float(prof["raroc"].mean())
+
+                    result["raroc_global_pondere"] = round(raroc_global, 4)
+                    result["raroc_median"]         = round(float(prof["raroc"].median()), 4)
+                    result["pct_raroc_pos"]        = round(float((prof["raroc"] > 0).mean()), 4)
+                    result["pct_above_hurdle_13"]  = round(float((prof["raroc"] > 0.13).mean()), 4)
+
+                if "eva_xof" in prof.columns:
+                    result["eva_total_xof"] = float(prof["eva_xof"].sum())
+
                 if "segment" in prof.columns and "raroc" in prof.columns:
-                    result["raroc_by_segment"] = prof.groupby("segment")["raroc"].mean().round(4).to_dict()
+                    if "capital_eco_xof" in prof.columns:
+                        # RAROC par segment pondéré
+                        raroc_seg = {}
+                        for seg, grp in prof.groupby("segment"):
+                            w = grp["capital_eco_xof"]
+                            if w.sum() > 0:
+                                raroc_seg[seg] = round(float((grp["raroc"] * w).sum() / w.sum()), 4)
+                            else:
+                                raroc_seg[seg] = round(float(grp["raroc"].mean()), 4)
+                        result["raroc_by_segment"] = raroc_seg
+                    else:
+                        result["raroc_by_segment"] = prof.groupby("segment")["raroc"].mean().round(4).to_dict()
 
         # Décisions crédit
         if any(w in q for w in ["decision", "décision", "approv", "reject", "rejet"]):

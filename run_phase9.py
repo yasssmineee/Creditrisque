@@ -106,7 +106,9 @@ def run_online_mode(run_id, connector, doc_ai, verif_agent, gateway, hitl_queue,
     )
     print(f"  Anomaly : {anom_rep.risk_level} | {anom_rep.routing}")
     if anom_rep.routing == "MANUAL_REVIEW":
-        print("  → Anomalie bloquante — pipeline suspendu ✅")
+        anomaly_decision = gateway.process_anomaly(anom_rep, client_id, decision.approved_features)
+        print(f"  PipelineGateway (anomaly) : {anomaly_decision.status.value} — ticket {anomaly_decision.ticket_id}")
+        print("  → Anomalie bloquante — ticket HITL créé, pipeline suspendu ✅")
         return
 
     # Feature Builder — reçoit SEULEMENT les données approuvées
